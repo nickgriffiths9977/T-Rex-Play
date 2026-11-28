@@ -141,6 +141,12 @@ body {
   animation: bob 1.2s ease-in-out infinite;
 }
 #play:active { transform: translateY(6px); box-shadow: 0 2px 0 #b34d00; }
+#start .gfx { font-size: 12px; opacity: 0.7; font-weight: 700; }
+#problem {
+  position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; text-align: center;
+  padding: 24px max(24px, env(safe-area-inset-right, 0px)) 24px max(24px, env(safe-area-inset-left, 0px));
+  background: var(--sky); color: var(--ink); font-family: var(--body); font-weight: 900; font-size: 20px; cursor: pointer;
+}
 @keyframes bob { 50% { transform: translateY(-6px) scale(1.04); } }
 @media (prefers-reduced-motion: reduce) { #play, #banner div { animation: none; } }
 </style>
@@ -176,9 +182,22 @@ body {
       <li><b>STOMP</b> Jump and shake the ground</li>
     </ul>
     <button id="play">PLAY!</button>
+    <p id="gfx" class="gfx"></p>
   </div>
 </div>
 
+<div id="problem" hidden></div>
+<script>
+function showProblem(msg, reload) {
+  var el = document.getElementById('problem');
+  el.textContent = msg + (reload ? '' : '  (Tap to reload.)');
+  el.hidden = false;
+  el.onclick = function () { location.reload(); };
+}
+window.addEventListener('error', function (e) { showProblem('Something went wrong: ' + (e.message || 'unknown error')); });
+window.addEventListener('unhandledrejection', function (e) { showProblem('Something went wrong: ' + ((e.reason && e.reason.message) || e.reason)); });
+setTimeout(function () { if (!window.__trexStarted) showProblem('The game did not load. Check the internet connection.'); }, 15000);
+</script>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js';
 
@@ -215,12 +234,49 @@ function merge(parts) {
 }
 
 // ---------------------------------------------------------------- renderer / scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// Graphics level. Phones start lighter. If the last start never got going (the tab
+// crashed), drop one level so the next start works. #q0 / #q1 / #q2 forces a level.
+const QKEY = 'trex_quality', BKEY = 'trex_boot';
+const isPhone = matchMedia('(pointer: coarse)').matches;
+let quality = isPhone ? 1 : 2;
+// Each start records how far it got (trex_step). If the tab died part-way, the next start
+// turns off whatever it was doing at the time: sound, full screen, or a graphics level.
+let lastStop = '', noAudio = false, noFs = false;
+try {
+  const saved = localStorage.getItem(QKEY);
+  if (saved !== null) quality = clamp(+saved, 0, 2);
+  noAudio = localStorage.getItem('trex_noaudio') === '1';
+  noFs = localStorage.getItem('trex_nofs') === '1';
+  if (localStorage.getItem(BKEY) === 'pending') {
+    lastStop = localStorage.getItem('trex_step') || 'loading';
+    if (lastStop === 'sound') { noAudio = true; localStorage.setItem('trex_noaudio', '1'); }
+    else if (lastStop === 'fullscreen') { noFs = true; localStorage.setItem('trex_nofs', '1'); }
+    else quality = Math.max(0, quality - 1);
+  }
+} catch (e) {}
+const forced = /#q([0-2])/.exec(location.hash); if (forced) quality = +forced[1];
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+store(QKEY, quality); store(BKEY, 'pending'); store('trex_step', 'loading');
+const step = (name) => store('trex_step', name);
+document.getElementById('gfx').textContent = 'graphics level ' + quality + (noAudio ? ' · sound off' : '') + (noFs ? ' · no full screen' : '') + (lastStop ? ' · last time it stopped at: ' + lastStop : '');
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: quality >= 2, powerPreference: quality >= 2 ? 'high-performance' : 'default', precision: quality === 0 ? 'mediump' : 'highp' });
+} catch (e) {
+  showProblem('This phone could not start 3D graphics (WebGL). ' + (e && e.message ? e.message : ''));
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][quality]));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = quality >= 2;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.getElementById('game').appendChild(renderer.domElement);
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  store(QKEY, Math.max(0, quality - 1));
+  showProblem('The graphics stopped. Tap to try again with lighter graphics.', true);
+});
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa8dcff);
@@ -229,7 +285,7 @@ const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 900)
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x5d7a4a, 1.5));
 const sun = new THREE.DirectionalLight(0xfff4e0, 2.2);
-sun.castShadow = true;
+sun.castShadow = quality >= 2;
 sun.shadow.mapSize.set(1024, 1024);
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.3;
@@ -411,7 +467,7 @@ ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground)
 const BLOCK = 26, ROAD = 10, PITCH = BLOCK + ROAD;
 const buildings = [], trees = [], people = [], cars = [];
 let city = null;
-const G = { level: 1, eaten: 0, smashed: 0, cars: 0, score: 0, total: 0, levelSmashed: 0, playing: false, levelDone: false, shake: 0, time: 0, demo: false };
+const G = { level: 1, eaten: 0, smashed: 0, cars: 0, score: 0, total: 0, levelSmashed: 0, playing: false, playTime: 0, levelDone: false, shake: 0, time: 0, demo: false };
 
 function buildingGeo(w, h, d) {
   const g = new THREE.BoxGeometry(w, h, d);
@@ -781,7 +837,7 @@ function updateBuildings(dt) {
       } else m.position.set(b.x, 0, b.z);
       m.rotation.z = (1 - b.hp / b.maxHp) * 0.05 * b.tilt;
       // see-through when the building is between the camera and the dinosaur
-      const blocking = b.z > rex.z && b.z - hd - rex.z < b.h * 0.55 + 2 && Math.abs(b.x - rex.x) < hw + 2.5 * s && b.h > 4 * s;
+      const blocking = quality > 0 && b.z > rex.z && b.z - hd - rex.z < b.h * 0.55 + 2 && Math.abs(b.x - rex.x) < hw + 2.5 * s && b.h > 4 * s;
       const target = blocking ? 0.32 : 1;
       if (Math.abs(b.fade - target) > 0.01 || b.fade < 1) {
         b.fade = damp(b.fade, target, 8, dt);
@@ -1060,7 +1116,7 @@ addEventListener('keyup', (e) => { input.keys[e.code] = false; });
 addEventListener('blur', () => { input.keys = {}; });
 
 const soundBtn = document.getElementById('soundBtn');
-soundBtn.addEventListener('click', () => { muted = !muted; soundBtn.textContent = muted ? 'OFF' : 'ON'; initAudio(); });
+soundBtn.addEventListener('click', () => { muted = !muted; soundBtn.textContent = muted ? 'OFF' : 'ON'; if (!muted) { noAudio = false; store('trex_noaudio', '0'); step('sound'); initAudio(); step('playing'); } });
 
 // ---------------------------------------------------------------- rex update
 function updateRex(dt) {
@@ -1212,15 +1268,18 @@ function topUpPeople(dt) {
 
 // ---------------------------------------------------------------- start
 $('play').addEventListener('click', () => {
-  initAudio();
-  try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); } catch (e) {}
+  store(BKEY, 'pending');
+  if (!noAudio) { step('sound'); initAudio(); } else { muted = true; soundBtn.textContent = 'OFF'; }
+  if (!noFs) { step('fullscreen'); try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); } catch (e) {} }
+  step('play');
   $('start').hidden = true;
   for (const id of ['hud', 'sizebar', 'buttons']) $(id).hidden = false;
   G.playing = true; G.demo = false;
-  rex.roarCd = 0; roar();
+  setTimeout(() => { step('first roar'); rex.roarCd = 0; roar(); setTimeout(() => step('playing'), 1500); }, 600);
 });
 
 buildCity(1);
+window.__trexStarted = true;
 if (location.hash === '#demo') { // used for automated screenshots: skip the title and wander about
   G.demo = true;
   $('start').hidden = true;
@@ -1228,11 +1287,14 @@ if (location.hash === '#demo') { // used for automated screenshots: skip the tit
 }
 
 // ---------------------------------------------------------------- loop
-let last = performance.now();
+let last = performance.now(), bootOk = false, titleOk = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
   G.time += dt;
+  if (!titleOk && G.time > 3) { titleOk = true; if (!G.playing) store(BKEY, 'ok'); }
+  if (!bootOk && G.playTime > 6) { bootOk = true; store(BKEY, 'ok'); store('trex_step', 'ok'); }
+  if (G.playing) G.playTime += dt;
   updateRex(dt);
   updateBuildings(dt);
   updatePeople(dt);
