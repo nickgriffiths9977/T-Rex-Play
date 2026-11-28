@@ -272,10 +272,23 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = quality >= 2;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.getElementById('game').appendChild(renderer.domElement);
+// If the graphics drop out, give the browser 3 seconds to bring them back; otherwise
+// offer a reload one graphics level lower.
+let lostTimer = 0;
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  store(QKEY, Math.max(0, quality - 1));
-  showProblem('The graphics stopped. Tap to try again with lighter graphics.', true);
+  store('trex_step', 'graphics dropped out');
+  clearTimeout(lostTimer);
+  lostTimer = setTimeout(() => {
+    store(QKEY, Math.max(0, quality - 1)); store(BKEY, 'ok');
+    showProblem('The graphics stopped. Tap to try again with lighter graphics.', true);
+  }, 3000);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  clearTimeout(lostTimer);
+  winTex.needsUpdate = true;
+  store('trex_step', 'playing');
+  document.getElementById('problem').hidden = true;
 });
 
 const scene = new THREE.Scene();
@@ -299,10 +312,15 @@ function setShadowSize(s) {
   c.left = -s; c.right = s; c.top = s; c.bottom = -s; c.updateProjectionMatrix();
 }
 
+// wait for the size to settle (rotation, address bar, full screen) before resizing the drawing buffer
+let resizeTimer = 0;
 addEventListener('resize', () => {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  }, 250);
 });
 
 // ---------------------------------------------------------------- materials & shared geometry
@@ -1270,7 +1288,9 @@ function topUpPeople(dt) {
 $('play').addEventListener('click', () => {
   store(BKEY, 'pending');
   if (!noAudio) { step('sound'); initAudio(); } else { muted = true; soundBtn.textContent = 'OFF'; }
-  if (!noFs) { step('fullscreen'); try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); } catch (e) {} }
+  // Full screen on PLAY made the Pixel 10's graphics drop out (2026-11-28), so it is only
+  // used on desktop. On phones, installing the page from Chrome gives a full-screen app.
+  if (!noFs && !isPhone) { step('fullscreen'); try { const el = document.documentElement; (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el)?.catch?.(() => {}); } catch (e) {} }
   step('play');
   $('start').hidden = true;
   for (const id of ['hud', 'sizebar', 'buttons']) $(id).hidden = false;
