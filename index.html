@@ -377,7 +377,7 @@ function personVariant() {
     [boxG, shirt, M(0.46, 1.62, 0, 0, 0, -0.45, 0.17, 0.7, 0.2)],
     [new THREE.SphereGeometry(0.1, 6, 5), 0x3b1f1f, M(0, 1.58, 0.27, 0, 0, 0, 1, 1.3, 0.6)], // little "O" mouth
   ];
-  return { calm: merge([...base, ...calm]), panic: merge([...base, ...panic]) };
+  return { calm: merge([...base, ...calm]), panic: merge([...base, ...panic]), shirt, pants };
 }
 const PERSON_VARIANTS = Array.from({ length: 14 }, personVariant);
 
@@ -640,18 +640,20 @@ function updatePeople(dt) {
   for (let i = people.length - 1; i >= 0; i--) {
     const p = people[i], m = p.mesh;
     if (p.state === 'eaten') {
+      // snatched up, held in the jaws while the T-Rex shakes its head, then crunched
       p.eatT += dt;
-      const k = Math.min(1, p.eatT / 0.2);
-      _p.set(rex.x + fwdX() * 3.6 * s, rex.y + 4.9 * s, rex.z + fwdZ() * 3.6 * s);
-      m.position.lerpVectors(p.from, _p, k);
-      m.scale.setScalar(1.9 * (1 - k * 0.85));
-      m.rotation.x += dt * 18;
-      if (p.eatT > 0.22) { scene.remove(m); people.splice(i, 1); }
+      R.root.updateMatrixWorld(true);
+      R.jaw.localToWorld(_p.set(0, 0.25, 1.55));
+      if (p.eatT < 0.12) { const k = p.eatT / 0.12; m.position.lerpVectors(p.from, _p, k * k); }
+      else m.position.copy(_p);
+      m.rotation.x += dt * 26; m.rotation.z += dt * 17;
+      m.scale.setScalar(1.9 * Math.max(0.4, 1 - p.eatT * 1.1));
+      if (p.eatT > 0.5) { gulp(p); scene.remove(m); people.splice(i, 1); }
       continue;
     }
     const dx = p.x - rex.x, dz = p.z - rex.z, d = Math.hypot(dx, dz) || 0.001;
     p.panic = Math.max(0, p.panic - dt);
-    const scared = d < 12 + 8 * s || p.panic > 0;
+    const scared = d < 16 + 9 * s || p.panic > 0;
     let tx, tz, spd;
     if (scared) {
       if (p.state !== 'flee') {
@@ -660,7 +662,7 @@ function updatePeople(dt) {
       }
       const ang = Math.atan2(dx, dz) + Math.sin(G.time * 2.3 + p.phase) * 0.6;
       tx = Math.sin(ang); tz = Math.cos(ang);
-      spd = (p.panic > 0 ? 7.6 : 6.8) * p.mul;
+      spd = (p.panic > 0 ? 10.5 : 9.5) * p.mul;
     } else {
       if (p.state !== 'walk') { p.state = 'walk'; m.geometry = p.v.calm; }
       p.wanderT -= dt;
@@ -691,13 +693,23 @@ const YUM = ['CHOMP!', 'YUM!', 'MUNCH!', 'GULP!', 'NOM!'];
 function eat(p) {
   p.state = 'eaten'; p.eatT = 0; p.from.copy(p.mesh.position);
   G.eaten++; G.score += 10;
-  rex.chompT = 0.24;
-  sfx.chomp(); vibrate(25);
+  rex.chompT = 0.5;
+  sfx.chomp(); sfx.squeak(); vibrate(30);
+  G.shake = Math.max(G.shake, 0.3);
   const s = rex.s;
   _p.set(rex.x + fwdX() * 3.6 * s, rex.y + 6.5 * s, rex.z + fwdZ() * 3.6 * s);
   popText(_p, pick(YUM), 'chomp');
   spawnDebris(_p.x, rex.y + 4.6 * s, _p.z, 0xffe066, 4, 5, 0.35);
   grow();
+}
+function gulp(p) {
+  const q = p.mesh.position;
+  sfx.crunch(); sfx.chomp(); vibrate([30, 20, 50]);
+  G.shake = Math.max(G.shake, 0.45);
+  spawnDebris(q.x, q.y, q.z, p.v.shirt, 9, 11, 0.45);
+  spawnDebris(q.x, q.y, q.z, p.v.pants, 4, 10, 0.4);
+  spawnDebris(q.x, q.y, q.z, 0xffe066, 6, 13, 0.3);
+  spawnDust(q.x, q.y, q.z, 3, 1.2 * rex.s, 0xffffff);
 }
 
 // ---------------------------------------------------------------- cars
@@ -808,10 +820,15 @@ function collapse(b) {
   const pts = 50 + Math.round(b.h * 5);
   G.score += pts;
   _p.set(b.x, b.h + 2, b.z); popText(_p, 'SMASH! +' + pts, 'smash');
-  sfx.crash(); vibrate([60, 30, 90]);
-  G.shake = Math.max(G.shake, 0.9);
-  for (let k = 0; k < 16; k++) spawnDust(b.x + rand(-b.w / 2, b.w / 2), rand(0.5, 2), b.z + rand(-b.d / 2, b.d / 2), 1, rand(2.5, 4));
-  spawnDebris(b.x, b.h * 0.6, b.z, b.color, 22, 11, 1);
+  sfx.crash(); sfx.boom(); vibrate([90, 40, 160]);
+  G.shake = Math.max(G.shake, 1.6);
+  for (let k = 0; k < 22; k++) spawnDust(b.x + rand(-b.w / 2, b.w / 2), rand(0.5, 3), b.z + rand(-b.d / 2, b.d / 2), 1, rand(3, 5.5));
+  // fireball and a burst of big chunks thrown in every direction
+  for (let k = 0; k < 9; k++) spawnDust(b.x + rand(-b.w / 3, b.w / 3), rand(b.h * 0.3, b.h * 0.9), b.z + rand(-b.d / 3, b.d / 3), 1, rand(3, 5.2), pick(FIRE));
+  spawnDebris(b.x, b.h * 0.7, b.z, b.color, 40, 20, 2.2);
+  spawnDebris(b.x, b.h * 0.5, b.z, 0x9fd3ff, 14, 16, 0.5);
+  spawnDebris(b.x, b.h * 0.9, b.z, 0x8f939c, 8, 18, 1.6);
+  spawnRing(b.x, b.z, Math.max(b.w, b.d) * 1.6, 0xffd9a0);
   grow();
 }
 function addRubble(b) {
@@ -838,12 +855,12 @@ function updateBuildings(dt) {
           if (b.h < 2.3 * s) b.hp = Math.min(b.hp, 0.01);
           if (rex.moveAmt > 0.12) {
             b.shake = Math.max(b.shake, 0.4);
-            hurtBuilding(b, dt * 30 * s * (0.4 + rex.moveAmt));
+            hurtBuilding(b, dt * 95 * s * (0.5 + rex.moveAmt));
             const cx = clamp(before.x, b.x - hw, b.x + hw), cz = clamp(before.z, b.z - hd, b.z + hd);
             b.debT -= dt;
-            if (b.debT <= 0) { b.debT = 0.08; spawnDebris(cx, rand(1, Math.min(b.h, 5 * s)), cz, b.color, 2, 6, 0.6); spawnDust(cx, 0.6, cz, 1, 1.6); }
+            if (b.debT <= 0) { b.debT = 0.04; const hy = rand(1, Math.min(b.h, 6 * s)); spawnDebris(cx, hy, cz, b.color, 4, 10, 0.95); spawnDebris(cx, hy, cz, 0x9fd3ff, 2, 12, 0.35); spawnDust(cx, 0.8, cz, 2, 2.2); G.shake = Math.max(G.shake, 0.25); }
             b.crunchT -= dt;
-            if (b.crunchT <= 0) { b.crunchT = 0.24; sfx.crunch(); vibrate(12); }
+            if (b.crunchT <= 0) { b.crunchT = 0.12; sfx.crunch(); vibrate(18); }
           } else if (b.h < 2.3 * s) hurtBuilding(b, 1);
         }
       }
@@ -864,13 +881,14 @@ function updateBuildings(dt) {
       }
     } else if (b.state === 'falling') {
       b.fallT += dt;
-      const t = b.fallT / 1.3;
+      const t = b.fallT / 0.8;
       const m = b.mesh;
       if (b.fade < 1) { b.fade = 1; for (const mt of b.mats) { mt.opacity = 1; mt.transparent = false; mt.depthWrite = true; } }
       m.position.set(b.x + (Math.random() - 0.5) * 0.6, -b.h * t * t * 1.05, b.z + (Math.random() - 0.5) * 0.6);
       m.rotation.z += dt * 0.12 * b.tilt;
       if (Math.random() < 0.8) spawnDust(b.x + rand(-b.w / 2, b.w / 2) * 1.1, rand(0.3, 1.5), b.z + rand(-b.d / 2, b.d / 2) * 1.1, 1, rand(2, 3.5));
-      if (Math.random() < 0.35) spawnDebris(b.x + rand(-b.w / 2, b.w / 2), Math.max(1, b.h * (1 - t)), b.z + rand(-b.d / 2, b.d / 2), b.color, 1, 5, 0.8);
+      spawnDebris(b.x + rand(-b.w / 2, b.w / 2), Math.max(1, b.h * (1 - t)), b.z + rand(-b.d / 2, b.d / 2), b.color, 2, 9, 1.2);
+      if (Math.random() < 0.5) spawnDust(b.x + rand(-b.w / 2, b.w / 2), rand(1, b.h * (1 - t) + 1), b.z + rand(-b.d / 2, b.d / 2), 1, rand(2.5, 4.5), pick(FIRE));
       if (t >= 1) {
         b.state = 'gone';
         city.group.remove(m); m.geometry.dispose(); b.mats.forEach((x) => x.dispose());
@@ -881,7 +899,7 @@ function updateBuildings(dt) {
 }
 
 // ---------------------------------------------------------------- particles
-const DEB = 300;
+const DEB = 650;
 const debMesh = new THREE.InstancedMesh(boxG, new THREE.MeshLambertMaterial(), DEB);
 debMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); debMesh.frustumCulled = false; debMesh.castShadow = true;
 const deb = Array.from({ length: DEB }, () => ({ life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, wx: 0, wy: 0, wz: 0, size: 1 }));
@@ -913,7 +931,8 @@ function updateDebris(dt) {
   debMesh.instanceMatrix.needsUpdate = true;
 }
 
-const DUST = 220;
+const DUST = 320;
+const FIRE = [0xffa53a, 0xffd24a, 0xff6a3a, 0xfff1a0];
 const dustMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.55, depthWrite: false }), DUST);
 dustMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); dustMesh.frustumCulled = false;
 const dust = Array.from({ length: DUST }, () => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 }));
@@ -943,16 +962,26 @@ function updateDust(dt) {
   dustMesh.instanceMatrix.needsUpdate = true;
 }
 
-const ring = new THREE.Mesh(new THREE.RingGeometry(0.82, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
-ring.rotation.x = -Math.PI / 2; ring.position.y = 0.3; scene.add(ring);
-let ringT = -1, ringR = 10;
+const ringGeo = new THREE.RingGeometry(0.8, 1, 48);
+const rings = Array.from({ length: 5 }, () => {
+  const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.3; m.visible = false; scene.add(m);
+  return { m, t: -1, r: 10 };
+});
+let ringNext = 0;
+function spawnRing(x, z, r, color = 0xffffff) {
+  const g = rings[ringNext]; ringNext = (ringNext + 1) % rings.length;
+  g.m.position.set(x, 0.3, z); g.m.material.color.set(color); g.r = r; g.t = 0; g.m.visible = true;
+}
 function updateRing(dt) {
-  if (ringT < 0) return;
-  ringT += dt;
-  const k = ringT / 0.5;
-  ring.scale.setScalar(1 + k * ringR);
-  ring.material.opacity = Math.max(0, 0.8 * (1 - k));
-  if (k >= 1) { ringT = -1; ring.material.opacity = 0; }
+  for (const g of rings) {
+    if (g.t < 0) continue;
+    g.t += dt;
+    const k = g.t / 0.45;
+    g.m.scale.setScalar(1 + k * g.r);
+    g.m.material.opacity = Math.max(0, 0.85 * (1 - k));
+    if (k >= 1) { g.t = -1; g.m.visible = false; }
+  }
 }
 
 // ---------------------------------------------------------------- floating words
@@ -1038,7 +1067,7 @@ document.addEventListener('visibilitychange', () => {
 // ---------------------------------------------------------------- actions
 function roar() {
   if (rex.roarCd > 0 || !G.playing) return;
-  rex.roarCd = 2.6; rex.roarT = 1.3;
+  rex.roarCd = 1.8; rex.roarT = 1.1;
   sfx.roar(); vibrate([40, 30, 80]);
   G.shake = Math.max(G.shake, 0.6);
   const s = rex.s;
@@ -1053,13 +1082,13 @@ function roar() {
 }
 function stomp() {
   if (rex.stompCd > 0 || !G.playing || rex.stompT >= 0) return;
-  rex.stompCd = 1.7; rex.stompT = 0; sfx.jump();
+  rex.stompCd = 1.1; rex.stompT = 0; sfx.jump();
 }
 function landStomp() {
   const s = rex.s, Rr = 11 * s;
   sfx.boom(); vibrate(110);
   G.shake = Math.max(G.shake, 1.3);
-  ring.position.set(rex.x, 0.3, rex.z); ringR = Rr; ringT = 0;
+  spawnRing(rex.x, rex.z, Rr);
   for (let k = 0; k < 22; k++) { const a = (k / 22) * TAU; spawnDust(rex.x + Math.cos(a) * 2.5 * s, 0.6, rex.z + Math.sin(a) * 2.5 * s, 1, 1.6 * s); }
   _p.set(rex.x, 7 * s, rex.z); popText(_p, 'STOMP!', 'big');
   for (const b of buildings) {
@@ -1153,13 +1182,13 @@ function updateRex(dt) {
   if (mag > 1) { ix /= mag; iy /= mag; mag = 1; }
   if (mag < 0.15) mag = 0;
   const s = rex.s;
-  const maxSpeed = 8 + 4 * s;
-  rex.speed = damp(rex.speed, maxSpeed * mag * (rex.stompT >= 0 ? 0.6 : 1), 7, dt);
+  const maxSpeed = 14 + 6 * s;
+  rex.speed = damp(rex.speed, maxSpeed * mag * (rex.stompT >= 0 ? 0.7 : 1), 11, dt);
   let turn = 0;
   if (mag > 0) {
     const target = Math.atan2(ix, iy);
     let d = target - rex.heading; d = Math.atan2(Math.sin(d), Math.cos(d));
-    turn = d * (1 - Math.exp(-9 * dt));
+    turn = d * (1 - Math.exp(-15 * dt));
     rex.heading += turn;
   }
   rex.turn = damp(rex.turn, turn / Math.max(dt, 1e-3), 6, dt);
@@ -1178,7 +1207,7 @@ function updateRex(dt) {
   // stomp jump
   if (rex.stompT >= 0) {
     rex.stompT += dt;
-    const D = 0.55;
+    const D = 0.42;
     rex.y = Math.sin(Math.PI * Math.min(rex.stompT / D, 1)) * 3.5 * s;
     if (rex.stompT >= D) { rex.y = 0; rex.stompT = -1; landStomp(); }
   }
@@ -1187,7 +1216,7 @@ function updateRex(dt) {
 
   // animation
   const mv = rex.moveAmt;
-  rex.walk += dt * rex.speed * 0.5 / s;
+  rex.walk += dt * rex.speed * 0.42 / s;
   const sw = Math.sin(rex.walk);
   R.legs[0].rotation.x = sw * 0.75 * mv;
   R.legs[1].rotation.x = -sw * 0.75 * mv;
@@ -1201,11 +1230,14 @@ function updateRex(dt) {
   });
   let jawTarget = 0.06 + Math.sin(G.time * 2.5) * 0.04;
   if (rex.roarT > 0) jawTarget = 1;
-  else if (rex.chompT > 0) jawTarget = rex.chompT > 0.12 ? 0.95 : 0;
-  rex.jaw = damp(rex.jaw, jawTarget, 22, dt);
+  else if (rex.chompT > 0) jawTarget = rex.chompT > 0.38 ? 1.15 : 0.12;
+  rex.jaw = damp(rex.jaw, jawTarget, 30, dt);
   R.jaw.rotation.x = rex.jaw * 0.75;
   R.head.rotation.x = rex.roarT > 0 ? -0.35 * Math.min(1, rex.roarT * 3) : Math.sin(rex.walk * 2) * 0.04 * mv;
-  R.head.rotation.y = rex.roarT > 0 ? Math.sin(G.time * 20) * 0.08 : 0;
+  const thrash = rex.chompT > 0 && rex.chompT < 0.38 ? rex.chompT / 0.38 : 0;
+  R.head.rotation.y = rex.roarT > 0 ? Math.sin(G.time * 20) * 0.08 : Math.sin(G.time * 40) * 0.6 * thrash;
+  R.body.rotation.z += Math.sin(G.time * 40 + 1) * 0.08 * thrash;
+  R.head.position.z = damp(R.head.position.z, 2.2 + (rex.chompT > 0.3 ? 0.9 : 0), 28, dt);
   R.arms.forEach((a, i) => { a.rotation.x = rex.roarT > 0 ? Math.sin(G.time * 25 + i) * 0.6 : Math.sin(G.time * 3 + i) * 0.15; });
   if (Math.sign(sw) !== Math.sign(rex.lastSw) && mv > 0.3 && rex.y === 0) {
     sfx.step(); G.shake = Math.max(G.shake, 0.08 * s);
@@ -1223,7 +1255,7 @@ function camTarget(out, look) {
   const aspect = innerWidth / innerHeight;
   const f = aspect < 1 ? 1.15 + (1 - aspect) * 0.75 : 1;
   const dist = (14 + 11 * rex.s) * f;
-  const lead = 3 * rex.s * rex.moveAmt;
+  const lead = 5 * rex.s * rex.moveAmt;
   look.set(rex.x + fwdX() * lead, 2 * rex.s, rex.z + fwdZ() * lead);
   out.set(look.x, look.y + dist * 1.3, look.z + dist * 0.6);
 }
@@ -1231,7 +1263,7 @@ function snapCamera() { camTarget(camPos, camLook); }
 const _ct = new THREE.Vector3(), _cl = new THREE.Vector3();
 function updateCamera(dt) {
   camTarget(_ct, _cl);
-  camPos.x = damp(camPos.x, _ct.x, 4, dt); camPos.y = damp(camPos.y, _ct.y, 3, dt); camPos.z = damp(camPos.z, _ct.z, 4, dt);
+  camPos.x = damp(camPos.x, _ct.x, 7, dt); camPos.y = damp(camPos.y, _ct.y, 4, dt); camPos.z = damp(camPos.z, _ct.z, 7, dt);
   camLook.x = damp(camLook.x, _cl.x, 6, dt); camLook.y = damp(camLook.y, _cl.y, 6, dt); camLook.z = damp(camLook.z, _cl.z, 6, dt);
   G.shake = Math.max(0, G.shake - dt * 2.2);
   const sh = G.shake * G.shake * 1.6;
@@ -1250,8 +1282,8 @@ function updateHUD(force) {
   const vals = { eaten: G.eaten, smashed: G.levelSmashed, total: Math.ceil(G.total * 0.5), cars: G.cars, score: G.score };
   for (const k in vals) if (force || shown[k] !== vals[k]) { shown[k] = vals[k]; hudEls[k].textContent = vals[k]; }
   $('sizefill').style.width = Math.round(((rex.s - MIN_S) / (MAX_S - MIN_S)) * 100) + '%';
-  $('roarBtn').querySelector('.cd').style.transform = `scaleY(${rex.roarCd / 2.6})`;
-  $('stompBtn').querySelector('.cd').style.transform = `scaleY(${rex.stompCd / 1.7})`;
+  $('roarBtn').querySelector('.cd').style.transform = `scaleY(${rex.roarCd / 1.8})`;
+  $('stompBtn').querySelector('.cd').style.transform = `scaleY(${rex.stompCd / 1.1})`;
 }
 const banner = $('banner');
 function showBanner(big, small, ms) {
